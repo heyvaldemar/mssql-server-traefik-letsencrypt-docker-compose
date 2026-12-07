@@ -101,6 +101,37 @@ if [ "$DRY_RUN" = "true" ]; then
   exit 0
 fi
 
+# A DIFFERENT SQL SERVER BUILD GETS A BACKUP FIRST. The engine rewrites its
+# system databases when it starts on another build, and Microsoft supports a
+# rollback only inside one major version, so a host that is about to recreate
+# the container on a different image keeps a verified backup of every database
+# from before the change. The image the new tag resolves to (your .env
+# overrides included) is compared with the one the running container was
+# created from. No running database, or the same image, and nothing is done.
+# A backup that fails stops the update before anything has moved.
+_new_img="$(git show "$latest:$COMPOSE_FILE" \
+  | docker compose -f - --project-directory . -p "$PROJECT" config --images 2>/dev/null \
+  | grep 'mssql/server' | head -1 || true)"
+_cid="$(docker compose -f "$COMPOSE_FILE" -p "$PROJECT" ps -q mssql 2>/dev/null | head -1 || true)"
+_run_img=""
+[ -n "$_cid" ] && _run_img="$(docker inspect -f '{{.Config.Image}}' "$_cid" 2>/dev/null || true)"
+if [ -n "$_cid" ] && [ -n "$_new_img" ] && [ "$_new_img" != "$_run_img" ]; then
+  echo "SQL Server changes build ($_run_img -> $_new_img): backing up every database first"
+  _bk_path="$(grep -E '^MSSQL_BACKUPS_PATH=.' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  _bk_path="${_bk_path:-/var/opt/mssql/backup}"
+  # The script comes from the new tag and runs inside the container, which
+  # reads the password from its own environment: it is on no command line.
+  if ! git cat-file -e "$latest:mssql-pre-update-backup.sh" 2>/dev/null; then
+    echo "$latest has no mssql-pre-update-backup.sh - not updating a database engine build without a backup" >&2
+    exit 5
+  fi
+  if ! git show "$latest:mssql-pre-update-backup.sh" 2>/dev/null \
+       | docker compose -f "$COMPOSE_FILE" -p "$PROJECT" exec -T mssql bash -s -- "$_bk_path"; then
+    echo "the backup before the update failed - nothing was updated, the stack is as it was" >&2
+    exit 5
+  fi
+fi
+
 git checkout -q "$latest"
 docker compose -f "$COMPOSE_FILE" -p "$PROJECT" up -d --remove-orphans
 echo "now on $latest"

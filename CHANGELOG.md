@@ -9,10 +9,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The SQL Server image moves back from CU28 to `2022-CU27-GDR2`, because
+  Microsoft no longer publishes CU28 for Linux.** The KB article for CU28
+  (KB5125472, [support.microsoft.com/help/5125472](https://support.microsoft.com/help/5125472))
+  now says CU28 for SQL Server 2022 on Linux "is no longer available" and that
+  the latest Linux package is CU27. The Microsoft Container Registry agrees:
+  every `2022-CU28` tag and the digest v1.7.15 pinned answer `MANIFEST_UNKNOWN`
+  since 5 December 2026, so v1.7.15 could not be pulled onto a new host and
+  this template's CI went red. The article does not say why it was withdrawn.
+  The new pin is `2022-CU27-GDR2-ubuntu-22.04`, build 16.0.4315.2 (KB5129300,
+  10 November 2026), the same security update v1.7.15 named as the reason to
+  leave the base CU27 build, so the template is no less patched than before
+  CU28. A rollback inside one major version (here, 2022) is the one Microsoft
+  supports ([Roll back SQL Server](https://learn.microsoft.com/en-us/sql/linux/sql-server-linux-setup)).
+
+  **If you are already on v1.7.15,** take a backup before updating (the
+  `update.sh` you are running does not do it yet; from this release on it does),
+  and, if you would rather stay on the CU28 image your host still has, keep it
+  with one line before `docker compose up -d`:
+
+  ```
+  echo 'MSSQL_IMAGE_VERSION=2022-CU28-ubuntu-22.04@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f' >> .env
+  ```
+
+  That image can only be started from your host's own copy
+  (`docker image ls mcr.microsoft.com/mssql/server`), because the registry no
+  longer serves it.
+
 - **Traefik 3.7 moved to 3.8.** Traefik 3.7 left support on 2026-11-23; 3.8.0 is the supported line. The pin moved from `3.7` to `3.8@sha256:00c9734983e7…` (the multi-arch index digest, checked against Docker Hub). Nothing in this template's Traefik configuration is on the 3.8 migration list: the changes are to the Kubernetes Gateway API and Ingress-NGINX providers, wildcard ACME hosts, BasicAuth passwords over 1024 bytes and path-sanitising edge cases. Deployment Verification runs the stack on it.
+
+### Added
+
+- **`update.sh` backs up every database before it recreates the container on a
+  different SQL Server build.** It compares the image the new tag resolves to
+  (your `.env` overrides included) with the one the running container was
+  created from. If they differ it runs `mssql-pre-update-backup.sh` inside the
+  container: `BACKUP DATABASE ... WITH CHECKSUM` for `master`, `msdb` and every
+  online user database to `pre-update-<db>-<time>.bak` in the backup volume,
+  each proved with `RESTORE VERIFYONLY`. A failed backup, or a tag without the
+  script, stops the update before anything has moved (exit 5). The same image,
+  or no running database, changes nothing. CI tests the order and the refusal
+  without Docker (`tests/update-backup-first.sh`) and runs the script itself on
+  the real engine.
 
 ### Fixed
 
+- **The upgrade drill starts from the newest release whose images can still be
+  pulled.** It always started from the newest tag, which after Microsoft
+  withdrew CU28 was a release nobody could boot, so the drill failed for a
+  reason no change here could fix. It now skips such a release with a warning
+  that names the missing image, and upgrades from the one before it.
 - **ShellCheck 0.12.0 no longer fails this template's CI.** The test scripts had `grep -q` at the end of a pipe under `pipefail`. `grep -q` quits at the first match, the producer can then die of SIGPIPE, and the pipeline's exit code becomes a race: a check could fail or pass by timing. They now read the whole stream (`grep PATTERN >/dev/null`), which keeps the same meaning without the race (ShellCheck SC2337).
 
 ## [1.7.16] - 2026-11-24

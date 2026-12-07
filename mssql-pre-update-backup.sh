@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Runs INSIDE the SQL Server container, fed through stdin by update.sh:
+#   docker compose exec -T mssql bash -s -- <backup directory> < mssql-pre-update-backup.sh
+#
+# Backs up master, msdb and every online user database to
+# <backup directory>/pre-update-<db>-<stamp>.bak, WITH CHECKSUM, and proves
+# each file with RESTORE VERIFYONLY. Any failure stops with a non-zero exit.
+# The password is read from the container's own environment, never from a
+# command line.
+set -eo pipefail
+dir="${1:?backup directory}"
+sql() { SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"; }
+stamp="$(date +%Y-%m-%d_%H-%M)"
+dbs="$(sql -h -1 -W -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE (name IN ('master','msdb') OR database_id > 4) AND state_desc = 'ONLINE'" | tr -d '\r' | grep -v '^$')"
+for db in $dbs; do
+  f="$dir/pre-update-$db-$stamp.bak"
+  sql -Q "BACKUP DATABASE [$db] TO DISK = N'$f' WITH INIT, FORMAT, CHECKSUM" > /dev/null
+  sql -Q "RESTORE VERIFYONLY FROM DISK = N'$f' WITH CHECKSUM" > /dev/null
+  echo "backup OK: $f"
+done

@@ -35,6 +35,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: update.sh backs up before a new SQL Server build
+        # No Docker needed: a stub answers the few commands update.sh asks.
+        run: ./tests/update-backup-first.sh
+
       - name: actionlint (GitHub Actions workflow linting)
         run: |
           docker run --rm -v "$PWD:/mnt" -w /mnt \
@@ -148,12 +152,27 @@ jobs:
         # docker compose up -d` does on a deployed host. Every smoke check that
         # follows judges the upgraded stack, not a fresh one.
         run: |
-          prev="$(git ls-remote --tags --sort=-v:refname origin 'v*' | grep -v '\^{}' | head -1 | sed 's|.*refs/tags/||')"
+          # The newest release whose images can still be pulled. An upstream
+          # that withdraws an image (Microsoft did with SQL Server 2022 CU28 in
+          # December 2026) leaves the release that pinned it unbootable for
+          # everyone, and a drill that insists on it fails for a reason no
+          # change here can fix. Every skipped release is named with its
+          # missing image, so the gap is visible and not silent.
+          prev=""
+          for cand in $(git ls-remote --tags --sort=-v:refname origin 'v*' | grep -v '\^{}' | head -6 | sed 's|.*refs/tags/||'); do
+            git fetch --depth=1 --quiet origin "refs/tags/$cand:refs/tags/$cand"
+            missing=""
+            for img in $(git show "$cand:$DOCKER_COMPOSE_FILE" | docker compose -f - --project-directory . config --images); do
+              docker manifest inspect "$img" > /dev/null 2>&1 || missing="$missing $img"
+            done
+            if [ -z "$missing" ]; then prev="$cand"; break; fi
+            echo "::warning::skipping $cand as the release to upgrade from: its image is gone from the registry:$missing"
+          done
           if [ -z "$prev" ]; then
-            echo "no previous release: nothing to upgrade from, the fresh start below is the whole test"
+            echo "no previous release can be pulled: nothing to upgrade from, the fresh start below is the whole test"
             exit 0
           fi
-          git fetch --depth=1 --quiet origin "refs/tags/$prev:refs/tags/$prev"
+          echo "upgrading from $prev"
           if git diff --quiet "$prev" -- "$DOCKER_COMPOSE_FILE"; then
             echo "the compose file is unchanged since $prev: nothing to drill"
             exit 0
@@ -241,6 +260,16 @@ jobs:
           f=$(docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" logs backups 2>/dev/null | grep "Database backup OK" | tail -1 | sed -E 's/.*Database backup OK: ([^ ]+) .*/\1/')
           docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" exec -T backups sh -c "SQLCMDPASSWORD=\"\$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -S mssql -U sa -C -b -Q \"RESTORE VERIFYONLY FROM DISK = N'$f' WITH CHECKSUM\"" && echo "Backup verified restorable: $f"
           docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" logs backups 2>/dev/null | grep -i "backup FAILED" && { echo "::error::the backups log reports a failure"; exit 1; } || true
+
+      - name: update.sh's pre-update backup runs on the real engine
+        # The same file update.sh feeds into the container before it moves a
+        # host to another SQL Server build: it must back up and verify every
+        # database here, or an update would stop at the first real host.
+        run: |
+          out="$(docker compose -f "$DOCKER_COMPOSE_FILE" -p "$COMPOSE_PROJECT_NAME" exec -T mssql bash -s -- /var/opt/mssql/backup < mssql-pre-update-backup.sh)"
+          echo "$out"
+          grep 'backup OK: /var/opt/mssql/backup/pre-update-master-' <<<"$out" > /dev/null
+          grep 'backup OK: /var/opt/mssql/backup/pre-update-msdb-' <<<"$out" > /dev/null
 
       - name: Run the backup/restore end-to-end tests
         # Against a database the tests create themselves: backup produced,
