@@ -12,9 +12,17 @@ dir="${1:?backup directory}"
 sql() { SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"; }
 stamp="$(date +%Y-%m-%d_%H-%M)"
 dbs="$(sql -h -1 -W -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE (name IN ('master','msdb') OR database_id > 4) AND state_desc = 'ONLINE'" | tr -d '\r' | grep -v '^$')"
-for db in $dbs; do
-  f="$dir/pre-update-$db-$stamp.bak"
-  sql -Q "BACKUP DATABASE [$db] TO DISK = N'$f' WITH INIT, FORMAT, CHECKSUM" > /dev/null
-  sql -Q "RESTORE VERIFYONLY FROM DISK = N'$f' WITH CHECKSUM" > /dev/null
+# One name per line, never word-split: a database may be called anything. The
+# file name keeps only safe characters, the name goes into the statement as a
+# bracketed identifier with its own closing bracket doubled, and the path as a
+# literal with its own single quote doubled.
+while IFS= read -r db; do
+  [ -n "$db" ] || continue
+  slug="${db//[^A-Za-z0-9_.-]/_}"
+  ident="${db//]/]]}"
+  f="$dir/pre-update-$slug-$stamp.bak"
+  lit="${f//\'/\'\'}"
+  sql -Q "BACKUP DATABASE [$ident] TO DISK = N'$lit' WITH INIT, FORMAT, CHECKSUM" > /dev/null
+  sql -Q "RESTORE VERIFYONLY FROM DISK = N'$lit' WITH CHECKSUM" > /dev/null
   echo "backup OK: $f"
-done
+done <<<"$dbs"
