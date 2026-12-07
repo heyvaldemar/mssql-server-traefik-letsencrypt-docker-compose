@@ -9,7 +9,7 @@
 # command line.
 set -eo pipefail
 dir="${1:?backup directory}"
-sql() { SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"; }
+sql() { SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -x "$@"; }   # -x: no $(var) substitution inside a name
 stamp="$(date +%Y-%m-%d_%H-%M)"
 dbs="$(sql -h -1 -W -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE (name IN ('master','msdb') OR database_id > 4) AND state_desc = 'ONLINE'" | tr -d '\r' | grep -v '^$')"
 # One name per line, never word-split: a database may be called anything. The
@@ -18,7 +18,9 @@ dbs="$(sql -h -1 -W -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE (na
 # literal with its own single quote doubled.
 while IFS= read -r db; do
   [ -n "$db" ] || continue
-  slug="${db//[^A-Za-z0-9_.-]/_}"
+  # A short hash of the real name keeps two names that sanitize alike (a b and
+  # a_b) from sharing one file, which INIT would silently overwrite.
+  slug="${db//[^A-Za-z0-9_.-]/_}-$(printf '%s' "$db" | sha256sum | cut -c1-8)"
   ident="${db//]/]]}"
   f="$dir/pre-update-$slug-$stamp.bak"
   lit="${f//\'/\'\'}"

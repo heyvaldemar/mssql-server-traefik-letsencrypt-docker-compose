@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (your `.env` overrides included) with the one the running container was
   created from. If they differ it runs `mssql-pre-update-backup.sh` inside the
   container: `BACKUP DATABASE ... WITH CHECKSUM` for `master`, `msdb` and every
-  online user database to `pre-update-<db>-<time>.bak` in the backup volume,
+  online user database to `pre-update-<db>-<hash>-<time>.bak` in the backup volume,
   each proved with `RESTORE VERIFYONLY`. A failed backup, or a tag without the
   script, stops the update before anything has moved (exit 5). The same image,
   or no running database, changes nothing. CI tests the order and the refusal
