@@ -7,7 +7,7 @@
 # the pins from these lines — this block is the single source of truth.
 x-images:
   traefik: &traefik-image ${TRAEFIK_IMAGE_TAG:-traefik:${TRAEFIK_IMAGE_VERSION:-3.8@sha256:dfa0119fead67882b18e8395ddd0087434c2a7a4bd09352c5bc363072d4075ba}}
-  mssql: &mssql-image ${MSSQL_IMAGE_TAG:-mcr.microsoft.com/mssql/server:${MSSQL_IMAGE_VERSION:-2022-CU27-GDR2-ubuntu-22.04@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd}}
+  mssql: &mssql-image ${MSSQL_IMAGE_TAG:-mcr.microsoft.com/mssql/server:${MSSQL_IMAGE_VERSION:-2022-CU28-GDR1-ubuntu-22.04@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff}}
 
 networks:
   mssql-server-network:
